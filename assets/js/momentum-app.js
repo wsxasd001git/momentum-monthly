@@ -18,10 +18,19 @@ function formatDate(date) {
     return date.toISOString().split('T')[0];
 }
 
-function buildIndexes(pricesRaw, dividendsRaw) {
+function buildIndexes(pricesRaw, dividendsRaw, allowedTickers) {
     if (!pricesRaw || pricesRaw.length === 0) return null;
 
-    const tickers = Object.keys(pricesRaw[0]).filter(k => k !== 'Time');
+    let tickers = Object.keys(pricesRaw[0]).filter(k => k !== 'Time');
+    // Restrict the universe to the tickers passed via the shortcode's
+    // `tickers` attribute, if any. Matching is case-insensitive.
+    if (allowedTickers && allowedTickers.length) {
+        const allow = {};
+        for (let ai = 0; ai < allowedTickers.length; ai++) {
+            allow[allowedTickers[ai].toUpperCase()] = true;
+        }
+        tickers = tickers.filter(t => allow[String(t).toUpperCase()]);
+    }
     const n       = pricesRaw.length;
     const m       = tickers.length;
     const hasDivs = !!(dividendsRaw && dividendsRaw.length > 0);
@@ -456,6 +465,10 @@ function MomentumApp() {
         holding:  +el.dataset.holding  || 4,
         topn:     +el.dataset.topn     || 10
     };
+    const allowedTickers = String(el.dataset.tickers || '')
+        .split(',')
+        .map(function(t) { return t.trim().toUpperCase(); })
+        .filter(Boolean);
     const locks = {
         lookback:  el.dataset.lockLookback  === '1',
         holding:   el.dataset.lockHolding   === '1',
@@ -488,7 +501,7 @@ function MomentumApp() {
         try {
             var d = window.__momentumData__;
             if (!d || !d.prices || !d.prices.length) return null;
-            return buildIndexes(d.prices, d.dividends || null);
+            return buildIndexes(d.prices, d.dividends || null, allowedTickers);
         } catch (e) {
             console.error('[MomentumApp] buildIndexes error:', e);
             return { _error: e.message || String(e) };
@@ -525,6 +538,9 @@ function MomentumApp() {
         return html`<div className="ms-error"><p>Ошибка инициализации данных. Подробности в консоли браузера.</p></div>`;
     }
     if (idx._error) return html`<div className="ms-error"><p>Ошибка загрузки данных: ${idx._error}</p></div>`;
+    if (idx.m === 0 && allowedTickers.length) {
+        return html`<div className="ms-error"><p>Ни один из тикеров, указанных в атрибуте <code>tickers</code>, не найден в таблице. Проверьте написание тикеров.</p></div>`;
+    }
     if (!result) return html`<div className="ms-loading"><div className="ms-spinner"></div><p>Расчёт...</p></div>`;
     if (result.error) return html`<div className="ms-error"><p>${result.error}</p></div>`;
 
