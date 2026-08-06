@@ -3,7 +3,7 @@
  * Plugin Name: Momentum Monthly для российских акций
  * Plugin URI: https://github.com/momentum-screener
  * Description: Месячный скринер моментума для российского рынка акций с бэктестингом и рекомендациями
- * Version: 1.1.1
+ * Version: 1.2.0
  * Author: Momentum Screener Team
  * Author URI: https://github.com/momentum-screener
  * License: GPL v2 or later
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MOMENTUM_MONTH_VERSION', '1.1.1');
+define('MOMENTUM_MONTH_VERSION', '1.2.0');
 define('MOMENTUM_MONTH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MOMENTUM_MONTH_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -279,8 +279,18 @@ class Momentum_Month {
                 <li><code>lookback="6"</code> — <?php esc_html_e('Период расчета momentum (1-24 мес)', 'momentum-month'); ?></li>
                 <li><code>holding="1"</code> — <?php esc_html_e('Период удержания (1-6 мес)', 'momentum-month'); ?></li>
                 <li><code>topn="10"</code> — <?php esc_html_e('Количество акций в портфеле (5-30)', 'momentum-month'); ?></li>
+                <li><code>dividends="1"</code> — <?php esc_html_e('Учёт дивидендов по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
+                <li><code>skip="1"</code> — <?php esc_html_e('Фильтр последнего месяца (Reversal Effect) по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
+                <li><code>volfilter="1"</code> — <?php esc_html_e('Фильтр волатильности включён по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
+                <li><code>maxvol="50"</code> — <?php esc_html_e('Порог макс. волатильности по умолчанию, % (20-100)', 'momentum-month'); ?></li>
+                <li><code>riskadj="1"</code> — <?php esc_html_e('Риск-корректированный momentum по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
+                <li><code>returnfilter="1"</code> — <?php esc_html_e('Фильтр границ доходности включён по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
+                <li><code>minreturn="30"</code> — <?php esc_html_e('Нижняя граница доходности по умолчанию, % (от -50 до 100)', 'momentum-month'); ?></li>
+                <li><code>maxreturn="160"</code> — <?php esc_html_e('Верхняя граница доходности по умолчанию, % (50-300)', 'momentum-month'); ?></li>
                 <li><code>tickers="SBER,GAZP,LKOH"</code> — <?php esc_html_e('Ограничить расчёт только указанными тикерами (через запятую). Если не указан — используются все тикеры из файла.', 'momentum-month'); ?></li>
             </ul>
+            <p><?php esc_html_e('Все атрибуты задают только начальные значения — пользователь может их менять, если параметр не заблокирован. Пример «предустановленной» конфигурации:', 'momentum-month'); ?></p>
+            <code>[momentum_monthly lookback="12" topn="15" volfilter="1" maxvol="40" returnfilter="1" minreturn="30" maxreturn="160"]</code>
             <p><?php esc_html_e('Атрибут tickers позволяет размещать несколько скринеров на разных страницах с разными наборами акций:', 'momentum-month'); ?></p>
             <code>[momentum_monthly tickers="SBER,GAZP,LKOH,YNDX,GMKN"]</code>
 
@@ -407,6 +417,16 @@ class Momentum_Month {
             'lookback' => isset($options['default_lookback']) ? $options['default_lookback'] : 6,
             'holding' => isset($options['default_holding']) ? $options['default_holding'] : 1,
             'topn' => isset($options['default_topn']) ? $options['default_topn'] : 10,
+            // Default values for the remaining controls (toggles + filter percentages).
+            // Empty string means "use the built-in default" (handled in JS).
+            'dividends'    => '',
+            'skip'         => '',
+            'volfilter'    => '',
+            'maxvol'       => '',
+            'riskadj'      => '',
+            'returnfilter' => '',
+            'minreturn'    => '',
+            'maxreturn'    => '',
             'lock_lookback' => '0',
             'lock_holding' => '0',
             'lock_topn' => '0',
