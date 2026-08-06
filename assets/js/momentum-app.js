@@ -18,6 +18,26 @@ function formatDate(date) {
     return date.toISOString().split('T')[0];
 }
 
+// ─── Shortcode default parsers ────────────────────────────────────────
+// Read a value from the root element's data-* attributes. An empty/absent
+// attribute means "use the built-in fallback"; numbers are clamped to the
+// range of their slider so a bad shortcode value can't break the control.
+
+function dsBool(raw, fallback) {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const v = String(raw).trim().toLowerCase();
+    return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
+
+function dsInt(raw, fallback, min, max) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+    let n = parseInt(raw, 10);
+    if (!isFinite(n)) return fallback;
+    if (min !== undefined) n = Math.max(min, n);
+    if (max !== undefined) n = Math.min(max, n);
+    return n;
+}
+
 function buildIndexes(pricesRaw, dividendsRaw, allowedTickers) {
     if (!pricesRaw || pricesRaw.length === 0) return null;
 
@@ -459,11 +479,12 @@ function ReturnsChart({ pvs }) {
 }
 
 function MomentumApp() {
-    const el       = document.getElementById('momentum-screener-root');
+    const el = document.getElementById('momentum-screener-root');
+    const d  = el.dataset;
     const defaults = {
-        lookback: +el.dataset.lookback || 13,
-        holding:  +el.dataset.holding  || 4,
-        topn:     +el.dataset.topn     || 10
+        lookback: dsInt(d.lookback, 13, 1, 24),
+        holding:  dsInt(d.holding,   4, 1, 6),
+        topn:     dsInt(d.topn,     10, 5, 30)
     };
     const allowedTickers = String(el.dataset.tickers || '')
         .split(',')
@@ -484,14 +505,14 @@ function MomentumApp() {
         lookbackPeriod:  defaults.lookback,
         holdingPeriod:   defaults.holding,
         topN:            defaults.topn,
-        skipWeeks:       1,
-        useDividends:    true,
-        useVolFilter:    false,
-        maxVol:          50,
-        useRiskAdj:      false,
-        useReturnFilter: false,
-        minReturn:       30,
-        maxReturn:       160
+        skipWeeks:       dsBool(d.skip, true) ? 1 : 0,
+        useDividends:    dsBool(d.dividends, true),
+        useVolFilter:    dsBool(d.volfilter, false),
+        maxVol:          dsInt(d.maxvol, 50, 20, 100),
+        useRiskAdj:      dsBool(d.riskadj, false),
+        useReturnFilter: dsBool(d.returnfilter, false),
+        minReturn:       dsInt(d.minreturn, 30, -50, 100),
+        maxReturn:       dsInt(d.maxreturn, 160, 50, 300)
     });
     const [openIdx, setOpenIdx] = useState(null);
     const upd = useCallback(function(k, v) { setS(function(p) { return Object.assign({}, p, { [k]: v }); }); }, []);

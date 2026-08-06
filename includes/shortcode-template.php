@@ -22,6 +22,14 @@ $lock_return    = !empty($atts['lock_return'])    && $atts['lock_return']    !==
      data-lock-vol="<?php echo $lock_vol ? '1':'0'; ?>"
      data-lock-riskadj="<?php echo $lock_riskadj ? '1':'0'; ?>"
      data-lock-return="<?php echo $lock_return ? '1':'0'; ?>"
+     data-dividends="<?php echo esc_attr($atts['dividends']); ?>"
+     data-skip="<?php echo esc_attr($atts['skip']); ?>"
+     data-volfilter="<?php echo esc_attr($atts['volfilter']); ?>"
+     data-maxvol="<?php echo esc_attr($atts['maxvol']); ?>"
+     data-riskadj="<?php echo esc_attr($atts['riskadj']); ?>"
+     data-returnfilter="<?php echo esc_attr($atts['returnfilter']); ?>"
+     data-minreturn="<?php echo esc_attr($atts['minreturn']); ?>"
+     data-maxreturn="<?php echo esc_attr($atts['maxreturn']); ?>"
      data-tickers="<?php echo esc_attr($atts['tickers']); ?>">
     <div class="ms-loading">
         <div class="ms-spinner"></div>
