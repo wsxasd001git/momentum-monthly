@@ -18,6 +18,23 @@ function formatDate(date) {
     return date.toISOString().split('T')[0];
 }
 
+// Coerce a cell value to a number, tolerating text stored in Russian locale
+// formatting such as "1.486,04" (dot = thousands separator, comma = decimal)
+// or "1 486,04". Real numbers and plain "1486.04" strings pass through.
+function parseNum(v) {
+    if (v == null) return NaN;
+    if (typeof v === 'number') return v;
+    var s = String(v).trim();
+    if (s === '') return NaN;
+    s = s.replace(/[\s  ]/g, ''); // strip space / NBSP thousands separators
+    if (s.indexOf(',') !== -1) {
+        // Comma is the decimal separator; any dots are thousands separators.
+        s = s.replace(/\./g, '').replace(',', '.');
+    }
+    var num = parseFloat(s);
+    return isFinite(num) ? num : NaN;
+}
+
 // ─── Shortcode default parsers ────────────────────────────────────────
 // Read a value from the root element's data-* attributes. An empty/absent
 // attribute means "use the built-in fallback"; numbers are clamped to the
@@ -121,11 +138,14 @@ function buildIndexes(pricesRaw, dividendsRaw, allowedTickers, hedgeRaw) {
         const hcol = Object.keys(hedgeRaw[0]).filter(k => k !== 'Time')[0];
         if (hcol) {
             hedge = new Float64Array(n);
+            let anyValid = false;
             for (let i = 0; i < n; i++) {
                 const row = i < hedgeRaw.length ? hedgeRaw[i] : null;
-                const v   = row ? row[hcol] : null;
-                hedge[i]  = (v != null && v > 0) ? v : NaN;
+                const v   = row ? parseNum(row[hcol]) : NaN;
+                if (v > 0) { hedge[i] = v; anyValid = true; }
+                else       { hedge[i] = NaN; }
             }
+            if (!anyValid) hedge = null; // no usable prices → treat as absent
         }
     }
     const hasHedge = !!hedge;
