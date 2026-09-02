@@ -38,7 +38,7 @@ function dsInt(raw, fallback, min, max) {
     return n;
 }
 
-function buildIndexes(pricesRaw, dividendsRaw, allowedTickers) {
+function buildIndexes(pricesRaw, dividendsRaw, allowedTickers, hedgeRaw) {
     if (!pricesRaw || pricesRaw.length === 0) return null;
 
     let tickers = Object.keys(pricesRaw[0]).filter(k => k !== 'Time');
@@ -113,10 +113,27 @@ function buildIndexes(pricesRaw, dividendsRaw, allowedTickers) {
         dPrefixBy[ticker] = dPrefix;
     }
 
+    // Hedge: a single index-futures price series aligned by row index to the
+    // price rows (same convention as the dividends sheet). The first non-Time
+    // column of the "хедж" sheet is treated as the futures price.
+    let hedge = null;
+    if (hedgeRaw && hedgeRaw.length) {
+        const hcol = Object.keys(hedgeRaw[0]).filter(k => k !== 'Time')[0];
+        if (hcol) {
+            hedge = new Float64Array(n);
+            for (let i = 0; i < n; i++) {
+                const row = i < hedgeRaw.length ? hedgeRaw[i] : null;
+                const v   = row ? row[hcol] : null;
+                hedge[i]  = (v != null && v > 0) ? v : NaN;
+            }
+        }
+    }
+    const hasHedge = !!hedge;
+
     const lastRow       = pricesRaw[n - 1];
     const activeTickers = tickers.filter(t => lastRow[t] != null && lastRow[t] > 0).length;
 
-    return { n, m, tickers, hasDivs, dates, pricesBy, runBy, pSumBy, pSumSqBy, dPrefixBy, activeTickers };
+    return { n, m, tickers, hasDivs, dates, pricesBy, runBy, pSumBy, pSumSqBy, dPrefixBy, activeTickers, hedge, hasHedge };
 }
 
 function calcVol(idx, ticker, start, end) {
@@ -188,12 +205,15 @@ function buildMatrix(idx, settings) {
 }
 
 function buildPortfolio(idx, matrix, settings) {
-    const { n, hasDivs, dates, pricesBy } = idx;
+    const { n, hasDivs, dates, pricesBy, hedge, hasHedge } = idx;
     const { lookbackPeriod, skipWeeks, holdingPeriod: holdPer, topN,
             useDividends, useReturnFilter: useRetF,
-            minReturn: minRet, maxReturn: maxRet } = settings;
-    const useDiv   = useDividends && hasDivs;
-    const startIdx = lookbackPeriod + skipWeeks;
+            minReturn: minRet, maxReturn: maxRet,
+            useHedge, hedgePct } = settings;
+    const useDiv      = useDividends && hasDivs;
+    const hedgeActive = !!(useHedge && hasHedge);
+    const hedgeFrac   = Math.max(0, Math.min(1, (hedgePct || 0) / 100));
+    const startIdx    = lookbackPeriod + skipWeeks;
 
     if (startIdx >= n - holdPer) {
         return { error: 'Недостаточно данных для расчёта. Попробуйте уменьшить период расчёта momentum (в месяцах).' };
@@ -242,12 +262,25 @@ function buildPortfolio(idx, matrix, settings) {
             });
         }
 
-        cash *= (1 + periodReturn);
-        portfolioValues.push({ date: formatDate(dates[i]), value: cash, return: periodReturn * 100 });
+        // Hedge overlay: short the index futures with `hedgeFrac` of capital.
+        // A falling futures price produces a positive hedge return.
+        let hedgeReturn = 0;
+        if (hedgeActive) {
+            const f0 = hedge[i], f1 = hedge[i + holdPer];
+            if (!isNaN(f0) && !isNaN(f1) && f0 > 0) {
+                hedgeReturn = -hedgeFrac * ((f1 - f0) / f0);
+            }
+        }
+        const combinedReturn = periodReturn + hedgeReturn;
+
+        cash *= (1 + combinedReturn);
+        portfolioValues.push({ date: formatDate(dates[i]), value: cash, return: combinedReturn * 100 });
         detailedTrades.push({
             date:        formatDate(dates[i]),
             sellDate:    formatDate(dates[i + holdPer]),
-            totalReturn: (periodReturn * 100).toFixed(2),
+            totalReturn: (combinedReturn * 100).toFixed(2),
+            stockReturn: (periodReturn * 100).toFixed(2),
+            hedgeReturn: (hedgeReturn * 100).toFixed(2),
             stockCount:  selected.length,
             stocks:      stockDetails
         });
@@ -319,6 +352,8 @@ function buildPortfolio(idx, matrix, settings) {
         portfolioValues,
         detailedTrades,
         currentRecommendations,
+        hedgeActive,
+        hedgeMissing: !!(useHedge && !hasHedge),
         metrics: {
             totalReturn:  totalReturn.toFixed(2),
             annualReturn: annualReturn.toFixed(2),
@@ -334,7 +369,7 @@ function buildPortfolio(idx, matrix, settings) {
     };
 }
 
-function getTips(tipData, s) {
+function getTips(tipData, s, hedgeActive) {
     const tips = [];
     if (tipData.sharpeRatio > 1)
         tips.push('Отличный коэффициент Шарпа! Стратегия показывает хорошее соотношение доходности и риска.');
@@ -356,6 +391,8 @@ function getTips(tipData, s) {
         tips.push('Риск-корректированный momentum учитывает волатильность при выборе акций.');
     if (s.useReturnFilter)
         tips.push('Фильтр границ доходности активен: от ' + s.minReturn + '% до ' + s.maxReturn + '%.');
+    if (hedgeActive)
+        tips.push('Хедж активен: постоянный шорт фьючерса на индекс на ' + s.hedgePct + '% капитала. Все метрики ниже уже учитывают хедж.');
     return tips;
 }
 
@@ -498,7 +535,8 @@ function MomentumApp() {
         skip:      el.dataset.lockSkip      === '1',
         vol:       el.dataset.lockVol       === '1',
         riskadj:   el.dataset.lockRiskadj   === '1',
-        ret:       el.dataset.lockReturn    === '1'
+        ret:       el.dataset.lockReturn    === '1',
+        hedge:     el.dataset.lockHedge     === '1'
     };
 
     const [s, setS]           = useState({
@@ -512,7 +550,9 @@ function MomentumApp() {
         useRiskAdj:      dsBool(d.riskadj, false),
         useReturnFilter: dsBool(d.returnfilter, false),
         minReturn:       dsInt(d.minreturn, 30, -50, 100),
-        maxReturn:       dsInt(d.maxreturn, 160, 50, 300)
+        maxReturn:       dsInt(d.maxreturn, 160, 50, 300),
+        useHedge:        dsBool(d.hedge, false),
+        hedgePct:        dsInt(d.hedgepct, 100, 50, 100)
     });
     const [openIdx, setOpenIdx] = useState(null);
     const upd = useCallback(function(k, v) { setS(function(p) { return Object.assign({}, p, { [k]: v }); }); }, []);
@@ -522,7 +562,7 @@ function MomentumApp() {
         try {
             var d = window.__momentumData__;
             if (!d || !d.prices || !d.prices.length) return null;
-            return buildIndexes(d.prices, d.dividends || null, allowedTickers);
+            return buildIndexes(d.prices, d.dividends || null, allowedTickers, d.hedge || null);
         } catch (e) {
             console.error('[MomentumApp] buildIndexes error:', e);
             return { _error: e.message || String(e) };
@@ -549,7 +589,7 @@ function MomentumApp() {
             console.error('[MomentumApp] buildPortfolio error:', e);
             return { error: 'Ошибка расчёта: ' + (e.message || String(e)) };
         }
-    }, [idx, matrix, s.holdingPeriod, s.topN, s.useReturnFilter, s.minReturn, s.maxReturn]);
+    }, [idx, matrix, s.holdingPeriod, s.topN, s.useReturnFilter, s.minReturn, s.maxReturn, s.useHedge, s.hedgePct]);
 
     if (!idx) {
         var noData = window.__momentumData__;
@@ -565,8 +605,8 @@ function MomentumApp() {
     if (!result) return html`<div className="ms-loading"><div className="ms-spinner"></div><p>Расчёт...</p></div>`;
     if (result.error) return html`<div className="ms-error"><p>${result.error}</p></div>`;
 
-    const { portfolioValues, detailedTrades, currentRecommendations, metrics, tipMetrics } = result;
-    const tips = getTips(tipMetrics, s);
+    const { portfolioValues, detailedTrades, currentRecommendations, metrics, tipMetrics, hedgeActive, hedgeMissing } = result;
+    const tips = getTips(tipMetrics, s, hedgeActive);
 
     return html`
         <${Fragment}>
@@ -574,7 +614,7 @@ function MomentumApp() {
             <div className="ms-header">
                 <p className="ms-subtitle">Российский рынок акций</p>
                 <div className="ms-stats">
-                    ${idx.n} месяцев • ${idx.m} тикеров (сейчас торгуется ${idx.activeTickers})
+                    ${idx.n} месяцев • ${idx.m} тикеров (сейчас торгуется ${idx.activeTickers})${hedgeActive ? ' • хедж: шорт ' + s.hedgePct + '%' : ''}
                 </div>
             </div>
 
@@ -676,6 +716,32 @@ function MomentumApp() {
                                     onInput=${locks.ret ? undefined : function(e) { upd('maxReturn', parseInt(e.target.value)); }}
                                     disabled=${locks.ret || undefined} />
                                 <p>Исключает акции за пределами доходности. Оптимум: от +30% до 160%.</p>
+                            </div>
+                        `}
+                    </div>
+
+                </div>
+                <div className="ms-option-row">
+
+                    <div className=${'ms-option ms-option-advanced' + (locks.hedge ? ' ms-option-locked' : '')}>
+                        <div className="ms-option-header">
+                            <div>
+                                <h4>Хедж: шорт фьючерса на индекс ${locks.hedge && html`<${LockBadge} />`}</h4>
+                                <p>${idx.hasHedge
+                                    ? 'Постоянный шорт фьючерса на индекс на заданную долю капитала (оверлей поверх портфеля акций)'
+                                    : 'Добавьте лист «хедж» в Excel (Time + цена фьючерса), чтобы включить'}</p>
+                            </div>
+                            <${Toggle} value=${s.useHedge}
+                                onChange=${function(v) { upd('useHedge', v); }}
+                                locked=${locks.hedge || !idx.hasHedge} />
+                        </div>
+                        ${s.useHedge && idx.hasHedge && html`
+                            <div className="ms-option-body">
+                                <label>Доля капитала в шорте: <span>${s.hedgePct}</span>%</label>
+                                <input type="range" min=${50} max=${100} step=${5} value=${s.hedgePct}
+                                    onInput=${locks.hedge ? undefined : function(e) { upd('hedgePct', parseInt(e.target.value)); }}
+                                    disabled=${locks.hedge || undefined} />
+                                <p>Доходность периода = доходность акций плюс результат шорта (минус доля × изменение цены фьючерса за период)</p>
                             </div>
                         `}
                     </div>
@@ -820,6 +886,13 @@ function MomentumApp() {
                                     ${isOpen && html`
                                         <tr className="ms-history-details">
                                             <td colSpan=${5}>
+                                                ${hedgeActive && html`
+                                                    <div style=${{display:'flex', gap:'20px', flexWrap:'wrap', marginBottom:'12px', fontSize:'14px', fontWeight:600}}>
+                                                        <span>Акции: <span className=${parseFloat(trade.stockReturn) >= 0 ? 'ms-positive' : 'ms-negative'}>${trade.stockReturn}%</span></span>
+                                                        <span>Хедж (шорт): <span className=${parseFloat(trade.hedgeReturn) >= 0 ? 'ms-positive' : 'ms-negative'}>${trade.hedgeReturn}%</span></span>
+                                                        <span>Итого за период: <span className=${parseFloat(trade.totalReturn) >= 0 ? 'ms-positive' : 'ms-negative'}>${trade.totalReturn}%</span></span>
+                                                    </div>
+                                                `}
                                                 <div className="ms-details-grid">
                                                     ${trade.stocks.map(function(st, si) {
                                                         const sCls = parseFloat(st.return) >= 0 ? 'ms-positive' : 'ms-negative';
