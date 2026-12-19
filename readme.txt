@@ -3,7 +3,7 @@ Contributors: momentumscreener
 Tags: stocks, momentum, investment, trading, russian stocks
 Requires at least: 5.0
 Tested up to: 6.7
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 Requires PHP: 7.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -39,7 +39,7 @@ Momentum Screener — это WordPress плагин для анализа и с�
 
 1. Загрузите папку плагина в директорию `/wp-content/plugins/`
 2. Активируйте плагин через меню «Плагины» в WordPress
-3. Перейдите в Настройки > Momentum Monthly
+3. Перейдите в пункт Momentum Month в боковом меню админки
 4. Загрузите Excel-файл с данными о ценах акций
 5. Добавьте шорткод `[momentum_monthly]` на любую страницу
 
@@ -132,6 +132,9 @@ Excel (.xlsx) с листом «цены»:
 Вместо простой доходности использует отношение доходность/волатильность, что позволяет отдавать предпочтение акциям с более стабильным ростом.
 
 == Changelog ==
+
+= 1.2.1 =
+* Страница настроек перенесена из меню «Настройки» в отдельный пункт основного бокового меню админки
 
 = 1.2.0 =
 * Добавлены атрибуты шорткода для задания начальных значений всех параметров: `dividends`, `skip`, `volfilter`, `maxvol`, `riskadj`, `returnfilter`, `minreturn`, `maxreturn` (включая проценты фильтров волатильности и доходности)
