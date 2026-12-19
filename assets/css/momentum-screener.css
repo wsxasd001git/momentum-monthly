@@ -762,3 +762,65 @@
         padding: 8px 4px;
     }
 }
+
+@media (max-width: 480px) {
+    /* Trade history: make the 5-column table fit a phone screen.
+       If a theme still leaves too little room, the section scrolls
+       on its own instead of the whole page. */
+    .ms-history {
+        padding: 16px 10px;
+        overflow-x: auto;
+    }
+
+    .ms-history-table {
+        font-size: 0.6875rem;
+    }
+
+    .ms-history-table th,
+    .ms-history-table td {
+        padding: 6px 2px;
+    }
+
+    .ms-history-table th {
+        line-height: 1.25;
+        vertical-align: bottom;
+    }
+
+    /* «Доходность» is the widest header word: let it break as «Доход-ность» */
+    .ms-history-table th:nth-child(4) {
+        -webkit-hyphens: auto;
+        hyphens: auto;
+    }
+
+    .ms-history-table td {
+        white-space: nowrap;
+    }
+
+    .ms-details-btn {
+        font-size: 0.6875rem;
+        padding: 0;
+        margin: 0;
+        min-width: 0;
+        line-height: inherit;
+    }
+
+    /* Expanded details row */
+    .ms-history-table .ms-history-details td {
+        padding: 8px;
+        white-space: normal;
+    }
+
+    .ms-details-grid {
+        grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
+        gap: 8px;
+    }
+
+    .ms-detail-card {
+        padding: 8px;
+        min-width: 0;
+    }
+
+    .ms-detail-body {
+        overflow-wrap: anywhere;
+    }
+}
