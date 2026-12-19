@@ -222,51 +222,113 @@
     border-color: var(--color-primary);
 }
 
-/* Locked state */
-.ms-toggle.ms-locked,
-.ms-toggle-small.ms-locked {
-    cursor: not-allowed;
-    opacity: 0.65;
+/* ── Locked controls (lock_* shortcode attributes) ───────────────
+   Colours of the "full version" hint and the lock controls. */
+.momentum-screener-container,
+.ms-hint {
+    --ms-lock-accent:       #557a4a;
+    --ms-lock-accent-hover: #45663c;
+    --ms-lock-text:         #1f2a1c;
+    --ms-lock-text-muted:   #7a837c;
 }
 
-.ms-toggle.ms-locked.active,
-.ms-toggle-small.ms-locked.active {
+/* Locked toggle: stays grey, but is clickable (opens the hint). */
+.momentum-screener-container .ms-toggle.ms-locked,
+.momentum-screener-container .ms-toggle-small.ms-locked {
+    cursor: pointer;
+    background: var(--color-white);
+    color: var(--ms-lock-text-muted);
+    border-color: var(--color-border);
+    opacity: 0.85;
+    white-space: nowrap;
+}
+
+.momentum-screener-container .ms-toggle.ms-locked.active,
+.momentum-screener-container .ms-toggle-small.ms-locked.active {
     background: var(--color-primary);
     color: var(--color-white);
     border-color: var(--color-primary);
     opacity: 0.65;
 }
 
+.momentum-screener-container .ms-toggle.ms-locked:hover,
+.momentum-screener-container .ms-toggle-small.ms-locked:hover {
+    opacity: 1;
+}
+
+.ms-option-locked .ms-option-header,
+.ms-option-locked .ms-option-sub,
+.ms-option-sub.ms-option-locked {
+    gap: 12px;
+}
+
+/* Phones: the long "🔒 В полной версии" button moves under the text
+   instead of squeezing the option title into a narrow column. */
+@media (max-width: 480px) {
+    .ms-option-locked .ms-option-header,
+    .ms-option-locked .ms-option-sub,
+    .ms-option-sub.ms-option-locked {
+        flex-wrap: wrap;
+    }
+    .ms-option-locked .ms-option-header > :first-child,
+    .ms-option-locked .ms-option-sub > :first-child,
+    .ms-option-sub.ms-option-locked > :first-child {
+        flex: 1 1 180px;
+    }
+}
+
+/* Locked range: the input shows the value, a transparent button on top
+   catches clicks and drag attempts. */
+.ms-range-locked {
+    position: relative;
+}
+
 .ms-control-locked input[type="range"],
 .ms-option-locked input[type="range"] {
-    cursor: not-allowed;
     opacity: 0.5;
 }
 
-.ms-control-locked,
-.ms-option-locked {
-    position: relative;
-}
-
-.ms-control-locked::after,
-.ms-option-locked::after {
-    content: '';
+.momentum-screener-container .ms-range-lock {
     position: absolute;
-    inset: 0;
-    cursor: not-allowed;
-    z-index: 1;
+    inset: -6px 0;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    cursor: pointer;
+    touch-action: pan-y;
 }
 
-/* Lock badge & tooltip */
-.ms-lock-badge {
-    position: relative;
+/* Lock icon: a small button next to the control name. */
+.momentum-screener-container .ms-lock-badge {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     vertical-align: middle;
-    margin-left: 5px;
-    cursor: help;
-    color: var(--color-text-muted);
-    z-index: 2;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    margin: -4px 0 -4px 2px;
+    padding: 4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ms-lock-text-muted);
+    line-height: 1;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.momentum-screener-container .ms-lock-badge:hover,
+.momentum-screener-container .ms-lock-badge[aria-expanded="true"] {
+    color: #4d554f;
+    background: rgba(85, 122, 74, 0.1);
 }
 
 .ms-lock-badge svg {
@@ -275,37 +337,107 @@
     flex-shrink: 0;
 }
 
-.ms-lock-tooltip {
-    position: absolute;
-    bottom: calc(100% + 7px);
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--color-text-primary);
-    color: var(--color-white);
-    font-size: 0.72rem;
-    font-weight: 400;
-    line-height: 1.3;
-    padding: 5px 10px;
-    border-radius: 6px;
-    white-space: nowrap;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.15s ease;
-    z-index: 100;
+.momentum-screener-container .ms-lock-badge:focus-visible,
+.momentum-screener-container .ms-range-lock:focus-visible,
+.momentum-screener-container .ms-toggle.ms-locked:focus-visible,
+.momentum-screener-container .ms-toggle-small.ms-locked:focus-visible {
+    outline: 2px solid var(--ms-lock-accent);
+    outline-offset: 2px;
 }
 
-.ms-lock-tooltip::after {
+/* The hint (rendered at the end of <body>, positioned by JS). */
+.ms-hint {
+    position: fixed;
+    z-index: 100000;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 12px 14px;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgba(31, 42, 28, 0.16), 0 1px 3px rgba(31, 42, 28, 0.1);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-size: 14px;
+    line-height: 1.4;
+    text-align: left;
+    color: var(--ms-lock-text);
+}
+
+.ms-hint::after {
     content: '';
     position: absolute;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 5px solid transparent;
-    border-top-color: var(--color-text-primary);
+    left: var(--ms-hint-arrow, 50%);
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    background: #fff;
+    transform: rotate(45deg);
 }
 
-.ms-lock-badge:hover .ms-lock-tooltip {
-    opacity: 1;
+.ms-hint-top::after {
+    bottom: -5px;
+    box-shadow: 2px 2px 3px rgba(31, 42, 28, 0.08);
+}
+
+.ms-hint-bottom::after {
+    top: -5px;
+    box-shadow: -2px -2px 3px rgba(31, 42, 28, 0.06);
+}
+
+.ms-hint .ms-hint-text {
+    margin: 0 0 6px;
+    padding: 0;
+    font-size: 14px;
+    color: var(--ms-lock-text);
+}
+
+.ms-hint .ms-hint-link,
+.ms-hint .ms-hint-link:visited {
+    display: inline-block;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ms-lock-accent);
+    text-decoration: none;
+    box-shadow: none;
+    border: 0;
+}
+
+.ms-hint .ms-hint-link:hover,
+.ms-hint .ms-hint-link:focus {
+    color: var(--ms-lock-accent-hover);
+    text-decoration: underline;
+}
+
+.ms-hint .ms-hint-link:focus-visible {
+    outline: 2px solid var(--ms-lock-accent);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+/* Short highlight of the "get access" block after "Открыть доступ →". */
+.ms-cta-highlight {
+    animation: ms-cta-highlight 1.1s ease-out;
+    outline: none;
+}
+
+@keyframes ms-cta-highlight {
+    0%   { box-shadow: 0 0 0 0 rgba(85, 122, 74, 0); }
+    20%  { box-shadow: 0 0 0 4px rgba(85, 122, 74, 0.75); }
+    70%  { box-shadow: 0 0 0 4px rgba(85, 122, 74, 0.5); }
+    100% { box-shadow: 0 0 0 0 rgba(85, 122, 74, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ms-cta-highlight {
+        animation: none;
+        box-shadow: 0 0 0 4px rgba(85, 122, 74, 0.6);
+    }
+}
+
+/* Server-computed (locked) screener: dim metrics while a new result loads. */
+.ms-metrics.ms-busy {
+    opacity: 0.6;
+    transition: opacity 0.15s ease;
 }
 
 .ms-option-body {
