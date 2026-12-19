@@ -8,7 +8,6 @@ $lock_skip      = !empty($atts['lock_skip'])      && $atts['lock_skip']      !==
 $lock_vol       = !empty($atts['lock_vol'])       && $atts['lock_vol']       !== '0';
 $lock_riskadj   = !empty($atts['lock_riskadj'])   && $atts['lock_riskadj']   !== '0';
 $lock_return    = !empty($atts['lock_return'])    && $atts['lock_return']    !== '0';
-$lock_hedge     = !empty($atts['lock_hedge'])     && $atts['lock_hedge']     !== '0';
 ?>
 <div id="momentum-screener-root"
      class="momentum-screener-container"
@@ -23,7 +22,6 @@ $lock_hedge     = !empty($atts['lock_hedge'])     && $atts['lock_hedge']     !==
      data-lock-vol="<?php echo $lock_vol ? '1':'0'; ?>"
      data-lock-riskadj="<?php echo $lock_riskadj ? '1':'0'; ?>"
      data-lock-return="<?php echo $lock_return ? '1':'0'; ?>"
-     data-lock-hedge="<?php echo $lock_hedge ? '1':'0'; ?>"
      data-dividends="<?php echo esc_attr($atts['dividends']); ?>"
      data-skip="<?php echo esc_attr($atts['skip']); ?>"
      data-volfilter="<?php echo esc_attr($atts['volfilter']); ?>"
@@ -32,8 +30,6 @@ $lock_hedge     = !empty($atts['lock_hedge'])     && $atts['lock_hedge']     !==
      data-returnfilter="<?php echo esc_attr($atts['returnfilter']); ?>"
      data-minreturn="<?php echo esc_attr($atts['minreturn']); ?>"
      data-maxreturn="<?php echo esc_attr($atts['maxreturn']); ?>"
-     data-hedge="<?php echo esc_attr($atts['hedge']); ?>"
-     data-hedgepct="<?php echo esc_attr($atts['hedgepct']); ?>"
      data-tickers="<?php echo esc_attr($atts['tickers']); ?>">
     <div class="ms-loading">
         <div class="ms-spinner"></div>

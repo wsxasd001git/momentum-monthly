@@ -3,7 +3,7 @@
  * Plugin Name: Momentum Monthly для российских акций
  * Plugin URI: https://github.com/momentum-screener
  * Description: Месячный скринер моментума для российского рынка акций с бэктестингом и рекомендациями
- * Version: 1.3.0
+ * Version: 1.2.0
  * Author: Momentum Screener Team
  * Author URI: https://github.com/momentum-screener
  * License: GPL v2 or later
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MOMENTUM_MONTH_VERSION', '1.3.0');
+define('MOMENTUM_MONTH_VERSION', '1.2.0');
 define('MOMENTUM_MONTH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MOMENTUM_MONTH_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -218,7 +218,7 @@ class Momentum_Month {
                 <?php esc_html_e('Удалить', 'momentum-month'); ?>
             </button>
         </div>
-        <p class="description"><?php esc_html_e('Файл должен содержать лист "цены". Опционально: лист "дивиденды" (или "Дивид") и лист "хедж" (цена фьючерса на индекс)', 'momentum-month'); ?></p>
+        <p class="description"><?php esc_html_e('Файл должен содержать лист "цены". Опционально: лист "дивиденды" или "Дивид"', 'momentum-month'); ?></p>
         <?php
     }
 
@@ -287,8 +287,6 @@ class Momentum_Month {
                 <li><code>returnfilter="1"</code> — <?php esc_html_e('Фильтр границ доходности включён по умолчанию (1 — вкл, 0 — выкл)', 'momentum-month'); ?></li>
                 <li><code>minreturn="30"</code> — <?php esc_html_e('Нижняя граница доходности по умолчанию, % (от -50 до 100)', 'momentum-month'); ?></li>
                 <li><code>maxreturn="160"</code> — <?php esc_html_e('Верхняя граница доходности по умолчанию, % (50-300)', 'momentum-month'); ?></li>
-                <li><code>hedge="1"</code> — <?php esc_html_e('Хедж (шорт фьючерса на индекс) включён по умолчанию (1 — вкл, 0 — выкл). Требует лист "хедж" в Excel', 'momentum-month'); ?></li>
-                <li><code>hedgepct="100"</code> — <?php esc_html_e('Доля капитала в шорте по умолчанию, % (50-100)', 'momentum-month'); ?></li>
                 <li><code>tickers="SBER,GAZP,LKOH"</code> — <?php esc_html_e('Ограничить расчёт только указанными тикерами (через запятую). Если не указан — используются все тикеры из файла.', 'momentum-month'); ?></li>
             </ul>
             <p><?php esc_html_e('Все атрибуты задают только начальные значения — пользователь может их менять, если параметр не заблокирован. Пример «предустановленной» конфигурации:', 'momentum-month'); ?></p>
@@ -315,7 +313,6 @@ class Momentum_Month {
                     <tr><td><code>lock_vol="1"</code></td><td><?php esc_html_e('Фильтр волатильности (тогл + слайдер)', 'momentum-month'); ?></td></tr>
                     <tr><td><code>lock_riskadj="1"</code></td><td><?php esc_html_e('Риск-корректированный momentum', 'momentum-month'); ?></td></tr>
                     <tr><td><code>lock_return="1"</code></td><td><?php esc_html_e('Фильтр границ доходности (тогл + слайдеры)', 'momentum-month'); ?></td></tr>
-                    <tr><td><code>lock_hedge="1"</code></td><td><?php esc_html_e('Хедж (тогл + слайдер доли капитала)', 'momentum-month'); ?></td></tr>
                 </tbody>
             </table>
 
@@ -328,7 +325,6 @@ class Momentum_Month {
                 <li><?php esc_html_e('Первый столбец: Time (даты)', 'momentum-month'); ?></li>
                 <li><?php esc_html_e('Остальные столбцы: тикеры акций с ценами', 'momentum-month'); ?></li>
                 <li><?php esc_html_e('Опционально: лист "дивиденды" или "Дивид" с дивидендами', 'momentum-month'); ?></li>
-                <li><?php esc_html_e('Опционально: лист "хедж" — первый столбец Time (даты как в "цены"), второй столбец — помесячная цена фьючерса на индекс', 'momentum-month'); ?></li>
             </ul>
         </div>
         <?php
@@ -431,8 +427,6 @@ class Momentum_Month {
             'returnfilter' => '',
             'minreturn'    => '',
             'maxreturn'    => '',
-            'hedge'        => '',
-            'hedgepct'     => '',
             'lock_lookback' => '0',
             'lock_holding' => '0',
             'lock_topn' => '0',
@@ -441,7 +435,6 @@ class Momentum_Month {
             'lock_vol' => '0',
             'lock_riskadj' => '0',
             'lock_return' => '0',
-            'lock_hedge' => '0',
             'tickers' => '',
         ), $atts);
 
@@ -555,7 +548,7 @@ function momentum_month_deactivate() {
 /**
  * Parse an .xlsx file and return price + dividend data as plain PHP arrays.
  *
- * Returns array( 'prices' => [...], 'dividends' => [...] | null, 'hedge' => [...] | null )
+ * Returns array( 'prices' => [...], 'dividends' => [...] | null )
  * or WP_Error on failure.
  *
  * Each element of 'prices' / 'dividends' is an associative array:
@@ -604,23 +597,11 @@ function momentum_month_parse_excel($file_path) {
             }
         }
 
-        // Find hedge sheet (optional): a single index-futures price series,
-        // aligned by row to the price rows. First column is Time; the first
-        // non-Time column is used as the futures price.
-        $hedge_data = null;
-        foreach (array('хедж', 'Хедж', 'hedge', 'Hedge', 'фьючерс', 'Фьючерс') as $name) {
-            if (isset($sheets[$name])) {
-                $hedge_data = _mm_xlsx_parse_sheet($zip, $sheets[$name], $shared);
-                break;
-            }
-        }
-
         $zip->close();
 
         return array(
             'prices'    => $prices,
             'dividends' => $div_data,
-            'hedge'     => $hedge_data,
         );
 
     } catch (Exception $e) {
