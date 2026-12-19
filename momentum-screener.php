@@ -3,7 +3,7 @@
  * Plugin Name: Momentum Monthly для российских акций
  * Plugin URI: https://github.com/momentum-screener
  * Description: Месячный скринер моментума для российского рынка акций с бэктестингом и рекомендациями
- * Version: 1.2.0
+ * Version: 1.2.1
  * Author: Momentum Screener Team
  * Author URI: https://github.com/momentum-screener
  * License: GPL v2 or later
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MOMENTUM_MONTH_VERSION', '1.2.0');
+define('MOMENTUM_MONTH_VERSION', '1.2.1');
 define('MOMENTUM_MONTH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MOMENTUM_MONTH_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -109,12 +109,15 @@ class Momentum_Month {
      * Add admin menu
      */
     public function add_admin_menu() {
-        add_options_page(
+        // Top-level item in the main admin sidebar (just above "Внешний вид").
+        add_menu_page(
             __('Momentum Month', 'momentum-month'),
             __('Momentum Month', 'momentum-month'),
             'manage_options',
             'momentum-month',
-            array($this, 'render_admin_page')
+            array($this, 'render_admin_page'),
+            'dashicons-chart-line',
+            59
         );
     }
 
@@ -259,6 +262,7 @@ class Momentum_Month {
         ?>
         <div class="wrap">
             <h1><?php echo esc_html(get_admin_page_title()); ?></h1>
+            <?php settings_errors(); // top-level pages don't print the "saved" notice automatically ?>
 
             <form action="options.php" method="post">
                 <?php
@@ -334,7 +338,7 @@ class Momentum_Month {
      * Enqueue admin scripts
      */
     public function enqueue_admin_scripts($hook) {
-        if ('settings_page_momentum-month' !== $hook) {
+        if ('toplevel_page_momentum-month' !== $hook) {
             return;
         }
 
@@ -469,7 +473,7 @@ class Momentum_Month {
         $options = get_option('momentum_month_settings');
 
         if (empty($options['excel_file_id'])) {
-            wp_send_json_error(array('message' => __('Excel файл не настроен. Перейдите в Настройки > Momentum Month', 'momentum-month')));
+            wp_send_json_error(array('message' => __('Excel файл не настроен. Перейдите в пункт меню Momentum Month в админке', 'momentum-month')));
             return;
         }
 

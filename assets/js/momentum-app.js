@@ -554,7 +554,7 @@ function MomentumApp() {
     if (!idx) {
         var noData = window.__momentumData__;
         if (!noData || !noData.prices) {
-            return html`<div className="ms-error"><p>Excel файл не настроен или не содержит данных. Перейдите в Настройки → Momentum Month.</p></div>`;
+            return html`<div className="ms-error"><p>Excel файл не настроен или не содержит данных. Перейдите в пункт меню Momentum Month в админке.</p></div>`;
         }
         return html`<div className="ms-error"><p>Ошибка инициализации данных. Подробности в консоли браузера.</p></div>`;
     }
