@@ -3,7 +3,7 @@
  * Plugin Name: Momentum Monthly для российских акций
  * Plugin URI: https://github.com/momentum-screener
  * Description: Месячный скринер моментума для российского рынка акций с бэктестингом и рекомендациями
- * Version: 1.2.1
+ * Version: 1.3.0
  * Author: Momentum Screener Team
  * Author URI: https://github.com/momentum-screener
  * License: GPL v2 or later
@@ -18,9 +18,15 @@ if (!defined('ABSPATH')) {
 }
 
 // Define plugin constants
-define('MOMENTUM_MONTH_VERSION', '1.2.1');
+define('MOMENTUM_MONTH_VERSION', '1.3.0');
 define('MOMENTUM_MONTH_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('MOMENTUM_MONTH_PLUGIN_URL', plugin_dir_url(__FILE__));
+
+// Defaults for the "get full access" link shown in hints on locked controls.
+define('MOMENTUM_MONTH_ACCESS_URL', 'https://solocapitalist.ru/shop/?add-to-cart=2523');
+define('MOMENTUM_MONTH_ACCESS_ANCHOR', 'mom-get-access');
+
+require_once MOMENTUM_MONTH_PLUGIN_DIR . 'includes/backtest.php';
 
 /**
  * Main Plugin Class
@@ -28,6 +34,9 @@ define('MOMENTUM_MONTH_PLUGIN_URL', plugin_dir_url(__FILE__));
 class Momentum_Month {
 
     private static $instance = null;
+
+    /** True once an unlocked screener was rendered and needs the raw data in the page. */
+    private $needs_raw_data = false;
 
     /**
      * Get singleton instance
@@ -63,13 +72,15 @@ class Momentum_Month {
         add_action('wp_enqueue_scripts', array($this, 'enqueue_frontend_scripts'));
         add_shortcode('momentum_monthly', array($this, 'render_shortcode'));
 
-        // AJAX hooks
-        add_action('wp_ajax_momentum_month_get_file_url', array($this, 'ajax_get_file_url'));
-        add_action('wp_ajax_nopriv_momentum_month_get_file_url', array($this, 'ajax_get_file_url'));
+        // Raw price data goes into the page only for unlocked screeners. It is
+        // added from wp_footer (before footer scripts print at priority 20), so
+        // the decision follows the shortcodes that were actually rendered.
+        add_action('wp_footer', array($this, 'inline_raw_data'), 5);
 
-        // New: serve pre-parsed JSON data (no SheetJS in browser)
-        add_action('wp_ajax_momentum_month_get_data', array($this, 'ajax_get_data'));
-        add_action('wp_ajax_nopriv_momentum_month_get_data', array($this, 'ajax_get_data'));
+        // Backtest for locked screeners: computed on the server, locked
+        // parameters are taken from the signed shortcode config.
+        add_action('wp_ajax_momentum_month_backtest', array($this, 'ajax_backtest'));
+        add_action('wp_ajax_nopriv_momentum_month_backtest', array($this, 'ajax_backtest'));
 
         // Clear parsed-data cache when admin saves a new Excel file
         add_action('update_option_momentum_month_settings', array($this, 'clear_data_cache'));
@@ -319,6 +330,12 @@ class Momentum_Month {
                     <tr><td><code>lock_return="1"</code></td><td><?php esc_html_e('Фильтр границ доходности (тогл + слайдеры)', 'momentum-month'); ?></td></tr>
                 </tbody>
             </table>
+            <p><?php esc_html_e('Если заблокирован хотя бы один параметр, скринер считается на сервере: исходные данные в браузер не передаются, а заблокированные значения сервер берёт из шорткода, поэтому их нельзя подменить из браузера. Без блокировок всё работает в браузере, как раньше.', 'momentum-month'); ?></p>
+            <p><?php esc_html_e('На заблокированных элементах посетитель видит подсказку «Этот параметр доступен в полной версии» со ссылкой «Открыть доступ →». Ссылка прокручивает к блоку с id из атрибута access_anchor (по умолчанию mom-get-access) и подсвечивает его, а если такого блока на странице нет, ведёт на access_url:', 'momentum-month'); ?></p>
+            <ul>
+                <li><code>access_anchor="mom-get-access"</code> - <?php esc_html_e('id блока с предложением купить доступ на той же странице', 'momentum-month'); ?></li>
+                <li><code>access_url="https://..."</code> - <?php esc_html_e('ссылка на покупку, если такого блока на странице нет', 'momentum-month'); ?></li>
+            </ul>
 
             <hr>
 
@@ -393,21 +410,42 @@ class Momentum_Month {
             MOMENTUM_MONTH_PLUGIN_URL . 'assets/js/momentum-app.js',
             ['mw-react', 'mw-react-dom', 'mw-htm', 'chartjs'],
             MOMENTUM_MONTH_VERSION, true);
+        // Raw data is added later by inline_raw_data(), and only when an
+        // unlocked screener is rendered on the page.
+    }
 
+    /**
+     * Parsed Excel data (cached per file + mtime).
+     * Returns the data array, WP_Error on parse failure, or null when no file is set.
+     */
+    private function get_parsed_data() {
         $options   = get_option('momentum_month_settings');
         $file_id   = isset($options['excel_file_id']) ? absint($options['excel_file_id']) : 0;
         $file_path = $file_id ? get_attached_file($file_id) : '';
-        if ($file_path && file_exists($file_path)) {
-            $cache_key = 'mm_data_' . md5($file_path . filemtime($file_path));
-            $data = get_transient($cache_key);
-            if ($data === false) {
-                $data = momentum_month_parse_excel($file_path);
-                if (!is_wp_error($data)) set_transient($cache_key, $data, WEEK_IN_SECONDS);
-            }
-            if (!is_wp_error($data) && !empty($data['prices'])) {
-                wp_add_inline_script('momentum-month',
-                    'window.__momentumData__=' . wp_json_encode($data) . ';', 'before');
-            }
+        if (!$file_path || !file_exists($file_path)) {
+            return null;
+        }
+        $cache_key = 'mm_data_' . md5($file_path . filemtime($file_path));
+        $data = get_transient($cache_key);
+        if ($data === false) {
+            $data = momentum_month_parse_excel($file_path);
+            if (!is_wp_error($data)) set_transient($cache_key, $data, WEEK_IN_SECONDS);
+        }
+        return $data;
+    }
+
+    /**
+     * wp_footer (priority 5): put the raw data into the page for unlocked
+     * screeners. Locked screeners never get it; they ask the server instead.
+     */
+    public function inline_raw_data() {
+        if (!$this->needs_raw_data || !wp_script_is('momentum-month', 'enqueued')) {
+            return;
+        }
+        $data = $this->get_parsed_data();
+        if (is_array($data) && !empty($data['prices'])) {
+            wp_add_inline_script('momentum-month',
+                'window.__momentumData__=' . wp_json_encode($data) . ';', 'before');
         }
     }
 
@@ -440,7 +478,22 @@ class Momentum_Month {
             'lock_riskadj' => '0',
             'lock_return' => '0',
             'tickers' => '',
+            // Where "Открыть доступ →" in hints on locked controls leads: the
+            // element with this id on the page, else the purchase URL.
+            'access_anchor' => MOMENTUM_MONTH_ACCESS_ANCHOR,
+            'access_url'    => MOMENTUM_MONTH_ACCESS_URL,
         ), $atts);
+
+        // Locked screener: computed on the server from a signed config, raw
+        // data stays off the page. Unlocked: works in the browser as before.
+        $is_locked  = in_array(true, momentum_month_locks_from_atts($atts), true);
+        $lock_token = '';
+        if ($is_locked) {
+            $lock_token = momentum_month_make_token(momentum_month_locked_config($atts));
+        } else {
+            $this->needs_raw_data = true;
+        }
+        $ajax_url = admin_url('admin-ajax.php');
 
         ob_start();
         include MOMENTUM_MONTH_PLUGIN_DIR . 'includes/shortcode-template.php';
@@ -448,62 +501,25 @@ class Momentum_Month {
     }
 
     /**
-     * AJAX handler for getting file URL (legacy, kept for compatibility)
+     * AJAX: backtest for a locked screener.
+     * POST: token (signed shortcode config), settings (JSON of the UI state).
+     * Locked parameters come from the token; values sent for them are ignored.
+     * The response holds only the computed result, never the raw price data.
      */
-    public function ajax_get_file_url() {
-        $options = get_option('momentum_month_settings');
+    public function ajax_backtest() {
+        $token    = isset($_POST['token']) ? sanitize_text_field(wp_unslash($_POST['token'])) : '';
+        $settings = isset($_POST['settings']) ? json_decode(wp_unslash($_POST['settings']), true) : array();
 
-        $excel_url = '';
-        if (!empty($options['excel_file_id'])) {
-            $excel_url = wp_get_attachment_url($options['excel_file_id']);
-        }
-
-        wp_send_json_success(array(
-            'excelUrl' => $excel_url
-        ));
-    }
-
-    /**
-     * AJAX handler: return pre-parsed Excel data as JSON (cached).
-     * No SheetJS needed in the browser — PHP does the parsing once.
-     */
-    public function ajax_get_data() {
-        check_ajax_referer('momentum_month_data', 'nonce');
-
-        $options = get_option('momentum_month_settings');
-
-        if (empty($options['excel_file_id'])) {
-            wp_send_json_error(array('message' => __('Excel файл не настроен. Перейдите в пункт меню Momentum Month в админке', 'momentum-month')));
-            return;
-        }
-
-        $file_path = get_attached_file($options['excel_file_id']);
-
-        if (!$file_path || !file_exists($file_path)) {
-            wp_send_json_error(array('message' => __('Excel файл не найден на сервере', 'momentum-month')));
-            return;
-        }
-
-        // Cache key changes automatically when the file is modified
-        $cache_key = 'mm_data_' . md5($file_path . filemtime($file_path));
-        $cached    = get_transient($cache_key);
-
-        if ($cached !== false) {
-            wp_send_json_success($cached);
-            return;
-        }
-
-        $data = momentum_month_parse_excel($file_path);
-
+        $data = $this->get_parsed_data();
         if (is_wp_error($data)) {
             wp_send_json_error(array('message' => $data->get_error_message()));
-            return;
         }
 
-        // Cache for one week (auto-invalidated when file mtime changes)
-        set_transient($cache_key, $data, WEEK_IN_SECONDS);
-
-        wp_send_json_success($data);
+        $res = momentum_month_backtest_request($data, $token, $settings);
+        if (!$res['ok']) {
+            wp_send_json_error(array('message' => $res['message']));
+        }
+        wp_send_json_success($res['data']);
     }
 
     /**

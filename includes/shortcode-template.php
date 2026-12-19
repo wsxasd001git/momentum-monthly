@@ -30,7 +30,13 @@ $lock_return    = !empty($atts['lock_return'])    && $atts['lock_return']    !==
      data-returnfilter="<?php echo esc_attr($atts['returnfilter']); ?>"
      data-minreturn="<?php echo esc_attr($atts['minreturn']); ?>"
      data-maxreturn="<?php echo esc_attr($atts['maxreturn']); ?>"
-     data-tickers="<?php echo esc_attr($atts['tickers']); ?>">
+     data-tickers="<?php echo esc_attr($atts['tickers']); ?>"
+<?php if ($lock_token) : ?>
+     data-lock-token="<?php echo esc_attr($lock_token); ?>"
+     data-ajax-url="<?php echo esc_url($ajax_url); ?>"
+     data-access-anchor="<?php echo esc_attr($atts['access_anchor']); ?>"
+     data-access-url="<?php echo esc_url($atts['access_url']); ?>"
+<?php endif; ?>>
     <div class="ms-loading">
         <div class="ms-spinner"></div>
         <p><?php esc_html_e('Загрузка данных...', 'momentum-month'); ?></p>

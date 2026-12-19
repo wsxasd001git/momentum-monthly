@@ -1,7 +1,8 @@
 (function () {
 'use strict';
 
-const { createElement, useState, useMemo, useEffect, useRef, useCallback, Fragment } = window.React;
+const { createElement, useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback,
+        useContext, createContext, Fragment } = window.React;
 const html = window.htm.bind(createElement);
 
 // ─── Computation helpers ──────────────────────────────────────────────
@@ -362,16 +363,242 @@ function getTips(tipData, s) {
 
 // ─── Components ────────────────────────────────────────────────────────────────
 
+// ─── Locked controls & "full version" hint ────────────────────────────────────
+// Everything below is used only for controls locked via lock_* shortcode
+// attributes. Unlocked controls render exactly as before.
+
+const LockHintContext = createContext(null);
+const HINT_ID   = 'ms-lock-hint';
+const HINT_TEXT = 'Этот параметр доступен в полной версии.';
+const LOCK_ARIA = 'Доступно в полной версии';
+
+// One hint for the whole screener: { anchor, mode: 'hover' | 'pinned', kb }.
+function useLockHint() {
+    const [st, setSt] = useState(null);
+    const stRef = useRef(null);
+    const timer = useRef(0);
+    stRef.current = st;
+
+    const close = useCallback(function(focusAnchor) {
+        clearTimeout(timer.current);
+        const cur = stRef.current;
+        setSt(null);
+        if (focusAnchor && cur && cur.anchor && document.contains(cur.anchor)) cur.anchor.focus();
+    }, []);
+    // Click on a lock icon or a locked toggle: open, or close if already pinned here.
+    const toggle = useCallback(function(anchor, kb) {
+        clearTimeout(timer.current);
+        const cur = stRef.current;
+        if (cur && cur.anchor === anchor && cur.mode === 'pinned') { setSt(null); return; }
+        setSt({ anchor: anchor, mode: 'pinned', kb: !!kb });
+    }, []);
+    // Click or drag on a locked slider: open (never closes).
+    const pin = useCallback(function(anchor, kb) {
+        clearTimeout(timer.current);
+        const cur = stRef.current;
+        if (cur && cur.anchor === anchor && cur.mode === 'pinned' && !kb) return;
+        setSt({ anchor: anchor, mode: 'pinned', kb: !!kb });
+    }, []);
+    // Mouse hover on a lock icon.
+    const hoverOpen = useCallback(function(anchor) {
+        clearTimeout(timer.current);
+        const cur = stRef.current;
+        if (cur && cur.anchor === anchor) return;
+        setSt({ anchor: anchor, mode: 'hover', kb: false });
+    }, []);
+    const hoverLeave = useCallback(function() {
+        const cur = stRef.current;
+        if (!cur || cur.mode !== 'hover') return;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(function() {
+            setSt(function(p) { return (p && p.mode === 'hover') ? null : p; });
+        }, 200);
+    }, []);
+    const cancelClose = useCallback(function() { clearTimeout(timer.current); }, []);
+    useEffect(function() { return function() { clearTimeout(timer.current); }; }, []);
+
+    const api = useMemo(function() {
+        return { anchor: st ? st.anchor : null, close, toggle, pin, hoverOpen, hoverLeave, cancelClose };
+    }, [st, close, toggle, pin, hoverOpen, hoverLeave, cancelClose]);
+    return [api, st];
+}
+
+function hintAria(hint, el) {
+    const open = !!(hint && el && hint.anchor === el);
+    return { 'aria-haspopup': 'dialog', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': open ? HINT_ID : undefined };
+}
+
+// Scroll to the CTA block and briefly highlight its border.
+function goToAccessBlock(el, viaKeyboard) {
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const r = el.getBoundingClientRect();
+    const inView = r.top >= 0 && r.bottom <= window.innerHeight;
+    const flash = function() {
+        el.classList.remove('ms-cta-highlight');
+        void el.offsetWidth; // restart the animation
+        el.classList.add('ms-cta-highlight');
+        clearTimeout(el.__msHighlight);
+        el.__msHighlight = setTimeout(function() { el.classList.remove('ms-cta-highlight'); }, 1200);
+    };
+    if (inView || reduce) {
+        if (!inView) el.scrollIntoView({ block: 'center' });
+        flash();
+    } else {
+        let done = false;
+        const once = function() { if (done) return; done = true; window.removeEventListener('scrollend', once); flash(); };
+        window.addEventListener('scrollend', once);
+        setTimeout(once, 800); // browsers without scrollend
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (viaKeyboard) {
+        if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+        el.focus({ preventScroll: true });
+    }
+}
+
+function LockHintPopover({ hint, st, accessAnchor, accessUrl }) {
+    const ref     = useRef(null);
+    const linkRef = useRef(null);
+    const [pos, setPos] = useState(null);
+    const anchor = st ? st.anchor : null;
+
+    const place = useCallback(function() {
+        const pop = ref.current;
+        if (!pop || !anchor || !document.contains(anchor)) return;
+        const a    = anchor.getBoundingClientRect();
+        const vw   = document.documentElement.clientWidth;
+        const w    = pop.offsetWidth, h = pop.offsetHeight;
+        const gap  = 10, edge = 8;
+        let side = 'top', top = a.top - h - gap;
+        if (top < edge) { side = 'bottom'; top = a.bottom + gap; }
+        const center = a.left + a.width / 2;
+        const left   = Math.max(edge, Math.min(center - w / 2, vw - w - edge));
+        const arrow  = Math.max(14, Math.min(w - 14, center - left));
+        setPos({ top: top, left: left, side: side, arrow: arrow });
+    }, [anchor]);
+
+    useLayoutEffect(function() {
+        if (anchor) place(); else setPos(null);
+    }, [anchor, place]);
+
+    useEffect(function() {
+        if (!anchor) return;
+        let raf = 0;
+        const onMove = function() { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); };
+        const onDown = function(e) {
+            const t = e.target;
+            if ((ref.current && ref.current.contains(t)) || anchor.contains(t)) return;
+            hint.close(false);
+        };
+        const onKey = function(e) {
+            if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); hint.close(true); }
+        };
+        window.addEventListener('scroll', onMove, true);
+        window.addEventListener('resize', onMove);
+        document.addEventListener('pointerdown', onDown, true);
+        document.addEventListener('keydown', onKey);
+        return function() {
+            cancelAnimationFrame(raf);
+            window.removeEventListener('scroll', onMove, true);
+            window.removeEventListener('resize', onMove);
+            document.removeEventListener('pointerdown', onDown, true);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [anchor, place, hint.close]);
+
+    // Opened from the keyboard: move focus to the link inside the hint.
+    useEffect(function() {
+        if (anchor && st.kb && pos && linkRef.current) linkRef.current.focus({ preventScroll: true });
+    }, [anchor, st && st.kb, !!pos]);
+
+    if (!anchor) return null;
+
+    const target = accessAnchor ? document.getElementById(accessAnchor) : null;
+    const href   = target ? '#' + accessAnchor : accessUrl;
+    const style  = pos
+        ? { top: pos.top + 'px', left: pos.left + 'px', '--ms-hint-arrow': pos.arrow + 'px' }
+        : { top: '0px', left: '0px', visibility: 'hidden' };
+
+    const onLinkClick = function(e) {
+        const el = accessAnchor ? document.getElementById(accessAnchor) : null;
+        hint.close(false);
+        if (!el) return; // no CTA block on the page: follow the purchase link
+        e.preventDefault();
+        goToAccessBlock(el, e.detail === 0);
+    };
+    // Tab out of the hint: close it and continue from the control that opened it.
+    const onHintKey = function(e) {
+        if (e.key === 'Tab') { hint.close(false); if (document.contains(anchor)) anchor.focus(); }
+    };
+
+    return ReactDOM.createPortal(html`
+        <div id=${HINT_ID} ref=${ref} role="dialog" aria-label=${LOCK_ARIA}
+             className=${'ms-hint ms-hint-' + (pos ? pos.side : 'top')} style=${style}
+             onPointerEnter=${hint.cancelClose}
+             onPointerLeave=${function(e) { if (e.pointerType === 'mouse') hint.hoverLeave(); }}
+             onKeyDown=${onHintKey}>
+            <p className="ms-hint-text">${HINT_TEXT}</p>
+            <a ref=${linkRef} className="ms-hint-link" href=${href} onClick=${onLinkClick}>Открыть доступ →</a>
+        </div>
+    `, document.body);
+}
+
 function LockBadge() {
+    const hint = useContext(LockHintContext);
+    const ref  = useRef(null);
     return html`
-        <span className="ms-lock-badge" aria-label="Параметр зафиксирован администратором">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
+        <button type="button" ref=${ref} className="ms-lock-badge" aria-label=${LOCK_ARIA}
+                ...${hintAria(hint, ref.current)}
+                onPointerEnter=${function(e) { if (e.pointerType === 'mouse') hint.hoverOpen(e.currentTarget); }}
+                onPointerLeave=${function(e) { if (e.pointerType === 'mouse') hint.hoverLeave(); }}
+                onClick=${function(e) { e.preventDefault(); e.stopPropagation(); hint.toggle(e.currentTarget, e.detail === 0); }}>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"
                  stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
-            <span className="ms-lock-tooltip">Параметр зафиксирован администратором</span>
-        </span>
+        </button>
+    `;
+}
+
+// A locked range input: shows its value but does not move. A transparent
+// button on top opens the hint on click, on a drag attempt and from the keyboard.
+function LockedRange({ id, label, value, min, max, step }) {
+    const hint  = useContext(LockHintContext);
+    const ref   = useRef(null);
+    const touch = useRef(null);
+    return html`
+        <div className="ms-range-locked">
+            <input type="range" id=${id} min=${min} max=${max} step=${step || 1} value=${value}
+                   disabled=${true} tabIndex=${-1} aria-hidden="true" />
+            <button type="button" ref=${ref} className="ms-range-lock"
+                    aria-label=${label ? label + ': ' + value + ', доступно в полной версии' : LOCK_ARIA}
+                    ...${hintAria(hint, ref.current)}
+                    onPointerDown=${function(e) {
+                        if (e.pointerType === 'mouse') { e.preventDefault(); hint.pin(e.currentTarget, false); }
+                        else touch.current = { x: e.clientX, y: e.clientY };
+                    }}
+                    onPointerUp=${function(e) {
+                        const t0 = touch.current; touch.current = null;
+                        if (!t0 || e.pointerType === 'mouse') return;
+                        const dx = Math.abs(e.clientX - t0.x), dy = Math.abs(e.clientY - t0.y);
+                        if (dx > 8 && dx > dy) hint.pin(e.currentTarget, false);
+                    }}
+                    onClick=${function(e) { hint.pin(e.currentTarget, e.detail === 0); }}></button>
+        </div>
+    `;
+}
+
+function LockedToggle({ cls, value, label }) {
+    const hint = useContext(LockHintContext);
+    const ref  = useRef(null);
+    return html`
+        <button type="button" ref=${ref} className=${cls}
+                aria-label=${label ? label + ': доступно в полной версии' : LOCK_ARIA}
+                ...${hintAria(hint, ref.current)}
+                onClick=${function(e) { hint.toggle(e.currentTarget, e.detail === 0); }}>
+            ${value ? '🔒 Включено' : '🔒 В полной версии'}
+        </button>
     `;
 }
 
@@ -379,23 +606,24 @@ function Slider({ id, label, value, min, max, step, unit, desc, onChange, locked
     return html`
         <div className=${'ms-control-group' + (locked ? ' ms-control-locked' : '')}>
             <label htmlFor=${id}>${label} ${locked && html`<${LockBadge} />`}</label>
-            <input type="range" id=${id} min=${min} max=${max} step=${step || 1}
-                   value=${value}
-                   onInput=${locked ? undefined : function(e) { onChange(parseInt(e.target.value)); }}
-                   disabled=${locked || undefined} />
+            ${locked
+                ? html`<${LockedRange} id=${id} label=${label} value=${value} min=${min} max=${max} step=${step} />`
+                : html`<input type="range" id=${id} min=${min} max=${max} step=${step || 1}
+                              value=${value}
+                              onInput=${function(e) { onChange(parseInt(e.target.value)); }} />`}
             <span className="ms-control-value">${value} ${unit}</span>
             ${desc && html`<p className="ms-control-desc">${desc}</p>`}
         </div>
     `;
 }
 
-function Toggle({ value, onChange, locked, small }) {
+function Toggle({ value, onChange, locked, small, label }) {
     const base = small ? 'ms-toggle-small' : 'ms-toggle';
     const cls  = base + (value ? ' active' : '') + (locked ? ' ms-locked' : '');
+    if (locked) return html`<${LockedToggle} cls=${cls} value=${value} label=${label} />`;
     return html`
         <button className=${cls}
-                onClick=${locked ? undefined : function() { onChange(!value); }}
-                disabled=${locked || undefined}>
+                onClick=${function() { onChange(!value); }}>
             ${small ? (value ? 'ВКЛ' : 'ВЫКЛ') : (value ? 'Включено' : 'Выключено')}
         </button>
     `;
@@ -500,6 +728,15 @@ function MomentumApp() {
         riskadj:   el.dataset.lockRiskadj   === '1',
         ret:       el.dataset.lockReturn    === '1'
     };
+    // Locked screener: results come from the server (the page has no raw data),
+    // locked parameters are enforced there from the signed token.
+    const lockToken    = el.dataset.lockToken || '';
+    const serverMode   = !!lockToken;
+    const ajaxUrl      = el.dataset.ajaxUrl || '';
+    const accessAnchor = el.dataset.accessAnchor || '';
+    const accessUrl    = el.dataset.accessUrl || '#';
+    const anyLock      = Object.keys(locks).some(function(k) { return locks[k]; });
+    const [hint, hintSt] = useLockHint();
 
     const [s, setS]           = useState({
         lookbackPeriod:  defaults.lookback,
@@ -519,6 +756,7 @@ function MomentumApp() {
 
     // Indexes built once from window.__momentumData__
     const idx = useMemo(function() {
+        if (serverMode) return null;
         try {
             var d = window.__momentumData__;
             if (!d || !d.prices || !d.prices.length) return null;
@@ -541,7 +779,7 @@ function MomentumApp() {
     }, [idx, s.lookbackPeriod, s.skipWeeks, s.useDividends, s.useVolFilter, s.maxVol, s.useRiskAdj]);
 
     // Phase 2: build portfolio from matrix (cheap)
-    const result = useMemo(function() {
+    const localResult = useMemo(function() {
         if (!idx || idx._error || !matrix) return null;
         try {
             return buildPortfolio(idx, matrix, s);
@@ -551,16 +789,61 @@ function MomentumApp() {
         }
     }, [idx, matrix, s.holdingPeriod, s.topN, s.useReturnFilter, s.minReturn, s.maxReturn]);
 
-    if (!idx) {
-        var noData = window.__momentumData__;
-        if (!noData || !noData.prices) {
-            return html`<div className="ms-error"><p>Excel файл не настроен или не содержит данных. Перейдите в пункт меню Momentum Month в админке.</p></div>`;
+    // Server mode: ask the server to compute with the current settings
+    // (debounced while a slider is dragged; stale answers are dropped).
+    const [remote, setRemote] = useState(null);
+    const [busy, setBusy]     = useState(false);
+    const reqId     = useRef(0);
+    const firstCall = useRef(true);
+    useEffect(function() {
+        if (!serverMode) return;
+        const id    = ++reqId.current;
+        const delay = firstCall.current ? 0 : 250;
+        firstCall.current = false;
+        const t = setTimeout(function() {
+            setBusy(true);
+            const body = new URLSearchParams();
+            body.set('action', 'momentum_month_backtest');
+            body.set('token', lockToken);
+            body.set('settings', JSON.stringify(s));
+            fetch(ajaxUrl, { method: 'POST', credentials: 'same-origin', body: body })
+                .then(function(r) { return r.json(); })
+                .then(function(j) {
+                    if (id !== reqId.current) return;
+                    setBusy(false);
+                    if (j && j.success && j.data) setRemote({ stats: j.data.stats, result: j.data.result });
+                    else setRemote({ error: (j && j.data && j.data.message) || 'Ошибка расчёта на сервере.' });
+                })
+                .catch(function(e) {
+                    if (id !== reqId.current) return;
+                    console.error('[MomentumApp] server backtest error:', e);
+                    setBusy(false);
+                    setRemote({ error: 'Не удалось получить расчёт с сервера. Обновите страницу.' });
+                });
+        }, delay);
+        return function() { clearTimeout(t); };
+    }, [serverMode, s]);
+
+    let stats, result;
+    if (serverMode) {
+        if (!remote) return html`<div className="ms-loading"><div className="ms-spinner"></div><p>Расчёт...</p></div>`;
+        if (remote.error) return html`<div className="ms-error"><p>${remote.error}</p></div>`;
+        stats  = remote.stats;
+        result = remote.result;
+    } else {
+        if (!idx) {
+            var noData = window.__momentumData__;
+            if (!noData || !noData.prices) {
+                return html`<div className="ms-error"><p>Excel файл не настроен или не содержит данных. Перейдите в пункт меню Momentum Month в админке.</p></div>`;
+            }
+            return html`<div className="ms-error"><p>Ошибка инициализации данных. Подробности в консоли браузера.</p></div>`;
         }
-        return html`<div className="ms-error"><p>Ошибка инициализации данных. Подробности в консоли браузера.</p></div>`;
-    }
-    if (idx._error) return html`<div className="ms-error"><p>Ошибка загрузки данных: ${idx._error}</p></div>`;
-    if (idx.m === 0 && allowedTickers.length) {
-        return html`<div className="ms-error"><p>Ни один из тикеров, указанных в атрибуте <code>tickers</code>, не найден в таблице. Проверьте написание тикеров.</p></div>`;
+        if (idx._error) return html`<div className="ms-error"><p>Ошибка загрузки данных: ${idx._error}</p></div>`;
+        if (idx.m === 0 && allowedTickers.length) {
+            return html`<div className="ms-error"><p>Ни один из тикеров, указанных в атрибуте <code>tickers</code>, не найден в таблице. Проверьте написание тикеров.</p></div>`;
+        }
+        stats  = { n: idx.n, m: idx.m, activeTickers: idx.activeTickers };
+        result = localResult;
     }
     if (!result) return html`<div className="ms-loading"><div className="ms-spinner"></div><p>Расчёт...</p></div>`;
     if (result.error) return html`<div className="ms-error"><p>${result.error}</p></div>`;
@@ -569,12 +852,12 @@ function MomentumApp() {
     const tips = getTips(tipMetrics, s);
 
     return html`
-        <${Fragment}>
+        <${LockHintContext.Provider} value=${hint}>
 
             <div className="ms-header">
                 <p className="ms-subtitle">Российский рынок акций</p>
                 <div className="ms-stats">
-                    ${idx.n} месяцев • ${idx.m} тикеров (сейчас торгуется ${idx.activeTickers})
+                    ${stats.n} месяцев • ${stats.m} тикеров (сейчас торгуется ${stats.activeTickers})
                 </div>
             </div>
 
@@ -613,7 +896,7 @@ function MomentumApp() {
                                     ? 'Полная доходность: рост цены + дивиденды'
                                     : 'Только рост цены (без дивидендов)'}</p>
                             </div>
-                            <${Toggle} value=${s.useDividends}
+                            <${Toggle} value=${s.useDividends} label="Учет дивидендов"
                                 onChange=${function(v) { upd('useDividends', v); }}
                                 locked=${locks.dividends} />
                         </div>
@@ -625,7 +908,7 @@ function MomentumApp() {
                                 <h4>Фильтр последнего месяца (Reversal Effect) ${locks.skip && html`<${LockBadge} />`}</h4>
                                 <p>Исключаем последний месяц из расчета momentum</p>
                             </div>
-                            <${Toggle} value=${s.skipWeeks > 0}
+                            <${Toggle} value=${s.skipWeeks > 0} label="Фильтр последнего месяца"
                                 onChange=${function(v) { upd('skipWeeks', v ? 1 : 0); }}
                                 locked=${locks.skip} />
                         </div>
@@ -637,22 +920,23 @@ function MomentumApp() {
                     <div className=${'ms-option ms-option-advanced' + (locks.vol ? ' ms-option-locked' : '')}>
                         <div className="ms-option-header">
                             <h4>Фильтр волатильности ${locks.vol && html`<${LockBadge} />`}</h4>
-                            <${Toggle} value=${s.useVolFilter}
+                            <${Toggle} value=${s.useVolFilter} label="Фильтр волатильности"
                                 onChange=${function(v) { upd('useVolFilter', v); }}
                                 locked=${locks.vol} />
                         </div>
                         ${s.useVolFilter && html`
                             <div className="ms-option-body">
                                 <label>Макс. волатильность: <span>${s.maxVol}</span>%</label>
-                                <input type="range" min=${20} max=${100} step=${1} value=${s.maxVol}
-                                    onInput=${locks.vol ? undefined : function(e) { upd('maxVol', parseInt(e.target.value)); }}
-                                    disabled=${locks.vol || undefined} />
+                                ${locks.vol
+                                    ? html`<${LockedRange} label="Макс. волатильность" value=${s.maxVol} min=${20} max=${100} step=${1} />`
+                                    : html`<input type="range" min=${20} max=${100} step=${1} value=${s.maxVol}
+                                        onInput=${function(e) { upd('maxVol', parseInt(e.target.value)); }} />`}
                                 <p>Исключает акции с волатильностью выше порога</p>
                             </div>
                         `}
                         <div className=${'ms-option-sub' + (locks.riskadj ? ' ms-option-locked' : '')}>
                             <span>Риск-корректированный momentum ${locks.riskadj && html`<${LockBadge} />`}</span>
-                            <${Toggle} value=${s.useRiskAdj}
+                            <${Toggle} value=${s.useRiskAdj} label="Риск-корректированный momentum"
                                 onChange=${function(v) { upd('useRiskAdj', v); }}
                                 locked=${locks.riskadj} small=${true} />
                         </div>
@@ -661,20 +945,22 @@ function MomentumApp() {
                     <div className=${'ms-option ms-option-advanced' + (locks.ret ? ' ms-option-locked' : '')}>
                         <div className="ms-option-header">
                             <h4>Фильтр границ доходности ${locks.ret && html`<${LockBadge} />`}</h4>
-                            <${Toggle} value=${s.useReturnFilter}
+                            <${Toggle} value=${s.useReturnFilter} label="Фильтр границ доходности"
                                 onChange=${function(v) { upd('useReturnFilter', v); }}
                                 locked=${locks.ret} />
                         </div>
                         ${s.useReturnFilter && html`
                             <div className="ms-option-body">
                                 <label>Мин. доходность: <span>${s.minReturn}</span>%</label>
-                                <input type="range" min=${-50} max=${100} step=${5} value=${s.minReturn}
-                                    onInput=${locks.ret ? undefined : function(e) { upd('minReturn', parseInt(e.target.value)); }}
-                                    disabled=${locks.ret || undefined} />
+                                ${locks.ret
+                                    ? html`<${LockedRange} label="Мин. доходность" value=${s.minReturn} min=${-50} max=${100} step=${5} />`
+                                    : html`<input type="range" min=${-50} max=${100} step=${5} value=${s.minReturn}
+                                        onInput=${function(e) { upd('minReturn', parseInt(e.target.value)); }} />`}
                                 <label style=${{marginTop: '8px'}}>Макс. доходность: <span>${s.maxReturn}</span>%</label>
-                                <input type="range" min=${50} max=${300} step=${10} value=${s.maxReturn}
-                                    onInput=${locks.ret ? undefined : function(e) { upd('maxReturn', parseInt(e.target.value)); }}
-                                    disabled=${locks.ret || undefined} />
+                                ${locks.ret
+                                    ? html`<${LockedRange} label="Макс. доходность" value=${s.maxReturn} min=${50} max=${300} step=${10} />`
+                                    : html`<input type="range" min=${50} max=${300} step=${10} value=${s.maxReturn}
+                                        onInput=${function(e) { upd('maxReturn', parseInt(e.target.value)); }} />`}
                                 <p>Исключает акции за пределами доходности. Оптимум: от +30% до 160%.</p>
                             </div>
                         `}
@@ -683,7 +969,7 @@ function MomentumApp() {
                 </div>
             </div>
 
-            <div className="ms-metrics">
+            <div className=${'ms-metrics' + (busy ? ' ms-busy' : '')}>
                 <div className="ms-metric ms-metric-primary">
                     <span className="ms-metric-label">Общая доходность</span>
                     <span className="ms-metric-value">${metrics.totalReturn}%</span>
@@ -857,6 +1143,9 @@ function MomentumApp() {
                     })}
                 </div>
             `}
+
+            ${anyLock && html`<${LockHintPopover} hint=${hint} st=${hintSt}
+                accessAnchor=${accessAnchor} accessUrl=${accessUrl} />`}
 
         <//>
     `;
